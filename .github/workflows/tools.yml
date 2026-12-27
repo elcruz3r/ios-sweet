@@ -1,0 +1,25 @@
+name: tools
+# Builds the on-device tools (tools/bergamotanet) on a Mac runner; the output is an artifact, nothing is released.
+on:
+  push:
+    branches: [bergamota-tools]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          xcodebuild -version
+          xcrun -sdk iphoneos --show-sdk-version
+          sh tools/bergamotanet/build.sh 2>&1 | tee build.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bergamotanet
+          path: |
+            research/bergamotanet
+            build.log

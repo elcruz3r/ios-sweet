@@ -1,0 +1,44 @@
+beryllium USB: end a control IN data stage with a zero-length packet when needed
+
+Windows reads the BOS with wLength 255; the 64-byte answer (1037) is one full packet, so the host kept waiting for a
+short packet, timed out and reported 'Device Descriptor Request Failed'. macOS and Linux ask for the exact length.
+
+--- a/bsd/dev/bergamota_usb.c	2026-12-28 08:47:24.565593163 +0700
++++ b/bsd/dev/bergamota_usb.c	2026-12-28 08:47:24.568558722 +0700
+@@ -253,6 +253,7 @@
+ 	int         sleep_chan;
+ 	enum { EP0_SETUP, EP0_DATA, EP0_WAIT_STATUS2, EP0_WAIT_STATUS3, EP0_STATUS } state;
+ 	bool        data_in;        /* data stage direction */
++	bool        zlp;            /* the IN data stage still needs a zero-length packet (1158) */
+ 	uint32_t    events;
+ 	bool        configured;
+ 	uint8_t     data_alt;       /* data interface alternate setting */
+@@ -617,6 +618,8 @@
+ 		if (n > length) {
+ 			n = length;
+ 		}
++		/* shorter than asked but a whole number of 64-byte packets: only an empty packet ends it (USB 2.0 5.5.3) */
++		ud.zlp = n != 0 && n < length && n % 64 == 0;
+ 		ud_start(1, UD_DATA, n, TRBCTL_DATA);
+ 	} else {
+ 		ud_start(0, UD_DATA, 64, TRBCTL_DATA);  /* OUT data is not used here */
+@@ -1549,6 +1552,7 @@
+ 		ud.xfer_active[1] = false;
+ 	}
+ 	ud.data_alt = 0;
++	ud.zlp = false;
+ 	ud.notify_stage = 0;
+ 	ud.suspended = false;           /* a reset or unplug ends any suspend (1034b) */
+ 	if (ud.state != EP0_SETUP || !ud.xfer_active[0]) {
+@@ -1680,6 +1684,11 @@
+ 			ud_setup();
+ 			break;
+ 		case EP0_DATA:
++			if (ud.zlp) {   /* as Linux dwc3_ep0_complete_data() */
++				ud.zlp = false;
++				ud_start(1, UD_DATA, 0, TRBCTL_DATA);
++				break;
++			}
+ 			ud.state = EP0_WAIT_STATUS3;
+ 			break;
+ 		case EP0_STATUS:

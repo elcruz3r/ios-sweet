@@ -1,0 +1,55 @@
+name: crimson
+# Builds Crimson (Metal on Turnip, Adreno 630) for the phone on a Mac runner; the output is artifacts, nothing is released.
+on:
+  push:
+    branches: [bergamota-crimson]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15-intel   # the arm64 pool had no free runner (2026-12-27/28)
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [inject, turnip, crimson]
+    env:
+      BERGAMOTA: ${{ github.workspace }}/bergamota
+      GPU_METAL_WORK: ${{ github.workspace }}/work
+      OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: bergamota }
+      - uses: actions/checkout@v4
+        with: { repository: ry-diffusion/Crimson, ref: 2d7455b9309bea31a3cdaa9830272f066cb922d8, path: crimson }
+      - name: Build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT" "$GPU_METAL_WORK"
+          exec > >(tee "$OUT/build-${{ matrix.part }}.log") 2>&1
+          xcodebuild -version; xcrun -sdk iphoneos --show-sdk-version
+          case ${{ matrix.part }} in
+          inject)
+            crimson/ios/inject/build.sh "$OUT" ;;
+          turnip)
+            brew install bison glslang pkgconf ninja
+            python3 -m venv "$GPU_METAL_WORK/venv"
+            "$GPU_METAL_WORK/venv/bin/pip" install -q meson mako pyyaml packaging setuptools
+            git clone -q --depth 1 --branch libdrm-2.4.124 https://gitlab.freedesktop.org/mesa/drm.git "$GPU_METAL_WORK/libdrm-src"
+            JOBS=$(sysctl -n hw.ncpu) crimson/ios/turnip/build-turnip.sh "$OUT" ;;
+          crimson)
+            brew install llvm
+            # ios/build.sh looks for llvm-as under Apple Silicon's Homebrew prefix
+            sudo mkdir -p /opt/homebrew; [ -e /opt/homebrew/opt ] || sudo ln -s "$(brew --prefix)/opt" /opt/homebrew/opt
+            rustup toolchain install 1.98.0 --profile minimal -c rust-src
+            crimson/ios/build.sh "$OUT" probe ;;
+          esac
+      - name: Compiler log
+        if: failure()
+        run: tail -n 80 crimson/target/ios/bridge/*.log work/mesa-crimson26/*.log work/mesa-crimson26/build-ios/meson-logs/meson-log.txt 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crimson-${{ matrix.part }}
+          path: out

@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [inject, turnip, crimson]
+        part: [inject, crimson]   # turnip: done in run 52202582028
     env:
       BERGAMOTA: ${{ github.workspace }}/bergamota
       GPU_METAL_WORK: ${{ github.workspace }}/work
@@ -39,10 +39,11 @@ jobs:
             git clone -q --depth 1 --branch libdrm-2.4.124 https://gitlab.freedesktop.org/mesa/drm.git "$GPU_METAL_WORK/libdrm-src"
             JOBS=$(sysctl -n hw.ncpu) crimson/ios/turnip/build-turnip.sh "$OUT" ;;
           crimson)
-            brew install llvm
-            # ios/build.sh looks for llvm-as under Apple Silicon's Homebrew prefix
-            sudo mkdir -p /opt/homebrew; [ -e /opt/homebrew/opt ] || sudo ln -s "$(brew --prefix)/opt" /opt/homebrew/opt
-            rustup toolchain install 1.98.0 --profile minimal -c rust-src
+            rustup toolchain install 1.98.0 --profile minimal -c rust-src -c llvm-tools
+            # ios/build.sh wants llvm-as under /opt/homebrew; brew builds LLVM from source on Intel (2 h), Rust ships it ready
+            sudo mkdir -p /opt/homebrew/opt/llvm-rust
+            sudo ln -s "$(rustc +1.98.0 --print sysroot)/lib/rustlib/x86_64-apple-darwin/bin" /opt/homebrew/opt/llvm-rust/bin
+            /opt/homebrew/opt/llvm-rust/bin/llvm-as --version
             crimson/ios/build.sh "$OUT" probe ;;
           esac
       - name: Compiler log
